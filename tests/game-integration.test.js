@@ -8,7 +8,7 @@ const { buildMap } = await import('../src/map.js');
 const { createGame } = await import('../src/game.js');
 const { localPath, clearSegment } = await import('../src/navigation.js');
 
-function fixture() {
+function fixture(mode) {
   const scene = new THREE.Scene(), map = buildMap(scene);
   const input = { moveX: 0, moveZ: 0, fast: false };
   const player = { x: 13, z: 4, heading: 0, mesh: new THREE.Group() };
@@ -26,6 +26,7 @@ function fixture() {
   const game = createGame({ scene, map, ui, input, player, env: { setShift() {} } });
   const original = Math.random;
   Math.random = () => 0.9;
+  if (mode) game.state.mode = mode;
   try { game.start(); } finally { Math.random = original; }
   ui.closePanel();
   const s = game.state;
@@ -323,4 +324,52 @@ test('a representative allocated turning round remains completable with real wal
     assert.ok(f.s.now < round.end, `round finished at ${f.s.now}, deadline ${round.end}`);
     assert.equal(f.s.stats.routine.done, 2);
   } finally { Math.random = original; }
+});
+
+test('Daily Routine mode runs without the Bed 4-2 case and grades your allocated care', () => {
+  const f = fixture('routine');
+  assert.equal(f.s.residents.some((r) => r.case), false);
+  assert.equal(f.game.case1.residentAction(f.resident), null);
+  assert.equal(f.game.case1.emergency(), false);
+  assert.ok(f.s.residents.some((r) => r.single));
+  const singles = f.s.rounds.flatMap((round) => round.entries).filter((entry) => entry.r.single);
+  assert.ok(singles.length);
+  f.s.now = f.s.rounds[0].start;
+  f.game.update(0, 0);
+  assert.ok(f.game.routine.rows().length, 'your allocation appears in Tasks');
+  const allocated = f.s.rounds.filter((round) => round.start <= f.s.now).flatMap((round) => round.entries.filter((entry) => entry.r.single));
+  allocated.forEach((entry) => (entry.status = 'done'));
+  assert.equal(f.game.routine.allocationScore(), 100);
+  f.player.x = 40; f.player.z = 40.4;
+  assert.doesNotMatch(f.game.interaction()?.label ?? '', /Ward Manager/);
+  f.s.now = f.s.shiftEnd; f.s.nextMinute = f.s.shiftEnd + 1;
+  f.game.update(0.01, 0);
+  const report = f.panels.at(-1).html;
+  assert.match(report, /Your allocation/);
+  assert.match(report, /Daily Routine mode/);
+  assert.doesNotMatch(report, /<td>Investigation<\/td>/);
+});
+
+test('Investigation mode hands every round to staff and grades only the case', () => {
+  const f = fixture('case');
+  assert.equal(f.s.residents.filter((r) => r.case).length, 2);
+  f.s.onShift = f.s.nurses.filter((n) => n.shift === 'AM' && !n.sick);
+  f.game.assignRooms();
+  assert.ok(f.s.onShift.some((n) => n.assigned.includes('single1')));
+  assert.ok(f.s.onShift.some((n) => n.assigned.includes('single2')));
+  f.s.now = f.s.rounds[0].start;
+  f.game.update(0, 0);
+  assert.deepEqual(f.game.routine.rows(), []);
+  assert.equal(f.game.routine.allocationScore(), null);
+  const c = f.game.case1.state;
+  c.care = { released: true, bag: false, washed: false };
+  c.evidence = { records: true, cctv: true };
+  assert.equal(f.game.case1.caseScore(), Math.round(50 / 3 + 25));
+  f.s.stats.harm = 1;
+  f.s.now = f.s.shiftEnd; f.s.nextMinute = f.s.shiftEnd + 1;
+  f.game.update(0.01, 0);
+  const report = f.panels.at(-1).html;
+  assert.match(report, /Investigation mode/);
+  assert.doesNotMatch(report, /Routine care/);
+  assert.match(report, new RegExp(`${Math.round(50 / 3 + 25) - 8 - f.s.colleaguePenalty}/100`));
 });

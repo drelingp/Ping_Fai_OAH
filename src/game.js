@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SHIFTS, NURSES, SURNAMES, MALE, FEMALE, PERSONALITIES, ROUTINES, NEEDS, BELL_NEEDS, WANDER_AREAS, DIFFICULTY, DEFAULT_DIFFICULTY, GAME_MINUTES_PER_SECOND, bellChance } from './data.js';
+import { SHIFTS, NURSES, SURNAMES, MALE, FEMALE, PERSONALITIES, ROUTINES, NEEDS, BELL_NEEDS, WANDER_AREAS, DIFFICULTY, DEFAULT_DIFFICULTY, MODES, DEFAULT_MODE, GAME_MINUTES_PER_SECOND, bellChance } from './data.js';
 import { makeResident, makeNurse, makeRestraintProps, makeUrineBag, pose } from './people.js';
 import { createHarm } from './harm.js';
 import { createEscort } from './escort.js';
@@ -41,7 +41,7 @@ export function createGame({ scene, map, ui, input, player, env }) {
   const s = {
     day: 1, shiftIdx: 0, now: 7 * 60, shiftStart: 7 * 60, shiftEnd: 14 * 60, nextMinute: 7 * 60 + 1,
     residents: [], nurses: [], onShift: [], bells: [],
-    reputation: 70, suspicion: 0, linen: false, medicineRound: false, difficulty: DEFAULT_DIFFICULTY,
+    reputation: 70, suspicion: 0, linen: false, medicineRound: false, difficulty: DEFAULT_DIFFICULTY, mode: DEFAULT_MODE,
     waypoint: null, paused: false, running: false,
     stats: null, relief: null, nextBellId: 1, ended: false, inquiry: false, conductReports: [], totalHarm: 0, conductInquiry: false,
     player,
@@ -246,7 +246,8 @@ export function createGame({ scene, map, ui, input, player, env }) {
     list.forEach((n) => (n.assigned = []));
     if (!list.length) return;
     const shift = SHIFTS[s.shiftIdx].id;
-    const rooms = [...ASSIGNABLE];
+    // Investigation mode frees the IC from the Single Rooms; staff absorb them.
+    const rooms = s.mode === 'case' ? [...ASSIGNABLE, 'single1', 'single2'] : [...ASSIGNABLE];
     const ko = list.find((n) => n.id === 'ko');
     if (ko && shift === 'AM') { ko.assigned.push('bed4', 'bed5'); rooms.splice(rooms.indexOf('bed4'), 1); rooms.splice(rooms.indexOf('bed5'), 1); }
     const others = list.filter((n) => n.assigned.length === 0);
@@ -550,7 +551,7 @@ export function createGame({ scene, map, ui, input, player, env }) {
         <div class="doc-head"><b>Shift Handover</b><span>${esc(prev.name)} → ${esc(SHIFTS[s.shiftIdx].name)} · Day ${s.day}</span></div>
         <table class="doc-table handover-table"><tr><th>Bed</th><th>Resident</th><th>Notes</th></tr>${rows}</table>
         ${s.overnight.length ? `<p class="hand">Overnight: ${s.overnight.map(esc).join(' ')}</p>` : ''}
-        <h4>Allocation</h4><ul>${alloc || '<li>No other staff on floor.</li>'}<li>You (Shift In-Charge): Single Rooms, float, call bells</li></ul>
+        <h4>Allocation</h4><ul>${alloc || '<li>No other staff on floor.</li>'}<li>${s.mode === 'case' ? 'You (Shift In-Charge): float, call bells, Bed 4-2 case' : 'You (Shift In-Charge): Single Rooms, float, call bells'}</li></ul>
         <p class="doc-note">Compare what's written with what you actually find on your rounds.</p>
         <button class="opt primary" id="hand-ok">Start rounds</button>
       </div>`, { cls: 'paper' });
@@ -570,8 +571,11 @@ export function createGame({ scene, map, ui, input, player, env }) {
     const answered = s.stats.bellsYou + s.stats.bellsStaff;
     const C = clamp(100 * answered / Math.max(1, answered + s.stats.incidents * 2 + s.bells.length), 0, 100);
     const T = s.onShift.length ? s.onShift.reduce((a, n) => a + n.trust, 0) / s.onShift.length : 50;
-    const inv = case1.shiftScore();
-    const score = clamp(0.35 * W + 0.25 * C + 0.2 * (inv ?? C) + 0.1 * T + 0.1 * (100 - s.suspicion) - s.stats.deaths * 10 - s.stats.harm * 8 + s.colleagueBonus - s.colleaguePenalty, 0, 100);
+    const caseMode = s.mode === 'case';
+    const inv = caseMode ? (case1.shiftScore(), case1.caseScore()) : routine.allocationScore();
+    const score = caseMode
+      ? clamp(inv - s.stats.deaths * 10 - s.stats.harm * 8 - s.colleaguePenalty, 0, 100)
+      : clamp(0.35 * W + 0.25 * C + 0.2 * (inv ?? C) + 0.1 * T + 0.1 * (100 - s.suspicion) - s.stats.deaths * 10 - s.stats.harm * 8 + s.colleagueBonus - s.colleaguePenalty, 0, 100);
     const grade = score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 55 ? 'C' : score >= 40 ? 'D' : 'F';
     const notes = [];
     if (s.stats.bellsYou > s.stats.bellsStaff * 2) notes.push('You carried the floor yourself — residents were safer, but investigation time was lost.');
@@ -581,16 +585,18 @@ export function createGame({ scene, map, ui, input, player, env }) {
     const bar = (v) => `<span class="bar"><i style="width:${clamp(v, 0, 100)}%"></i></span>${Math.round(v)}`;
     ui.openPanel(`
       <div class="doc report">
-        <div class="doc-head"><b>End of ${esc(SHIFTS[s.shiftIdx].name)} — Day ${s.day}</b><span>${esc(DIFFICULTY[s.difficulty]?.label ?? '')} · Grade ${grade} · ${Math.round(score)}/100</span></div>
+        <div class="doc-head"><b>End of ${esc(SHIFTS[s.shiftIdx].name)} — Day ${s.day}</b><span>${esc(MODES[s.mode]?.label ?? '')} · ${esc(DIFFICULTY[s.difficulty]?.label ?? '')} · Grade ${grade} · ${Math.round(score)}/100</span></div>
         <table class="doc-table score">
           <tr><td>Resident wellbeing</td><td>${bar(W)}</td></tr>
           <tr><td>Call-bell care</td><td>${bar(C)} <small>(you ${s.stats.bellsYou}, staff ${s.stats.bellsStaff}, incidents ${s.stats.incidents})</small></td></tr>
-          <tr><td>Investigation</td><td>${inv === null ? '<small>No case decision this shift</small>' : bar(inv)}</td></tr>
+          ${caseMode
+    ? `<tr><td>Investigation</td><td>${bar(inv)} <small>${case1.state.result ? 'case decision' : 'progress on care and leads'}</small></td></tr>`
+    : `<tr><td>Your allocation</td><td>${inv === null ? '<small>No allocated care due this shift</small>' : bar(inv)}</td></tr>`}
           <tr><td>Staff trust (on shift)</td><td>${bar(T)}</td></tr>
           <tr><td>Staff suspicion</td><td>${bar(s.suspicion)}</td></tr>
           <tr><td>Home reputation</td><td>${bar(s.reputation)} <small>(${s.reputation - s.stats.startRep >= 0 ? '+' : ''}${Math.round(s.reputation - s.stats.startRep)})</small></td></tr>
           <tr><td>Deaths</td><td>${s.stats.deaths}</td></tr>
-          <tr><td>Routine care</td><td>${s.stats.routine.done} done by you · ${s.stats.routine.npcDone} staff done · ${s.stats.routine.missed} missed · ${s.stats.routine.falseCharted} false-charted · ${s.stats.routine.harmed} unsafe</td></tr>
+          ${caseMode ? '' : `<tr><td>Routine care</td><td>${s.stats.routine.done} done by you · ${s.stats.routine.npcDone} staff done · ${s.stats.routine.missed} missed · ${s.stats.routine.falseCharted} false-charted · ${s.stats.routine.harmed} unsafe</td></tr>`}
           <tr><td>Colleague conduct</td><td>Bonus +${s.colleagueBonus} / 6 · penalty −${s.colleaguePenalty}</td></tr>
         </table>
         <h4>Your conduct</h4>
@@ -599,6 +605,7 @@ export function createGame({ scene, map, ui, input, player, env }) {
         ${s.stats.caseLine ? `<p><b>Case:</b> ${s.stats.caseLine}</p>` : ''}
         ${notes.length ? `<ul>${notes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         ${s.stats.log.length ? `<h4>Incident log</h4><ul>${s.stats.log.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        <p class="doc-note">${caseMode ? 'Investigation mode: the grade reflects the case only, minus deaths and harmful conduct.' : 'Daily Routine mode: the grade weighs wellbeing, call bells, your allocated care, trust and suspicion.'}</p>
         <p class="doc-note">There's no perfect score — every choice traded something.</p>
         <button class="opt primary" id="next-shift">Begin next shift</button>
       </div>`, { cls: 'paper', closable: false });
@@ -718,7 +725,7 @@ export function createGame({ scene, map, ui, input, player, env }) {
     }
     const fixed = [
       { pos: map.station.records, available: map.inStation(player), label: 'Nurse station: records & handover', run: () => case1.records() },
-      { pos: { x: 40, z: 40.4 }, label: "Ward Manager's desk: CCTV & reports", run: () => case1.office() },
+      { pos: { x: 40, z: 40.4 }, available: s.mode === 'case', label: "Ward Manager's desk: CCTV & reports", run: () => case1.office() },
       { pos: { x: 19.6, z: 30.3 }, label: s.linen ? 'Linen trolley (you have clean linen)' : 'Take clean linen', run: () => { s.linen = true; ui.toast('You take a set of clean sheets, towels and a gown.'); } },
     ];
     list.push(...trolleys.interactions());
@@ -898,11 +905,13 @@ export function createGame({ scene, map, ui, input, player, env }) {
     const present = s.onShift.filter((n) => !offFloor(n, s.now)).length + 1;
     ui.setHud({
       time: fmtTime(s.now),
-      shift: { key: 'hud.shift', vars: { shift: shift.name, start: fmtTime(shift.start), end: fmtTime(shift.end), day: s.day, difficulty: DIFFICULTY[s.difficulty]?.label ?? '', slow: scale < 1 && scale > 0 ? ' · time slowed' : '' } },
+      shift: { key: 'hud.shift', vars: { shift: shift.name, start: fmtTime(shift.start), end: fmtTime(shift.end), day: s.day, difficulty: DIFFICULTY[s.difficulty]?.label ?? '', mode: MODES[s.mode]?.label ?? '', slow: scale < 1 && scale > 0 ? ' · time slowed' : '' } },
       staff: { key: 'hud.staff', vars: { present, total: shift.staffTotal, relief: s.onShift.some((n) => n.arriveAt && s.now < n.arriveAt) ? ' (relief en route)' : '' } },
       rep: s.reputation, susp: s.suspicion,
     });
-    ui.setObjective(case1.objective() ?? 'Keep residents safe: do rounds, answer call bells, and watch your staff.');
+    ui.setObjective(case1.objective() ?? (s.mode === 'case'
+      ? 'Bed 4-2 case filed. Staff cover the rounds; keep patrolling and answer call bells.'
+      : 'Daily routine: complete your Single Room rounds, answer call bells and keep residents safe.'));
     ui.renderBanners(s.bells, s.now);
     ui.renderTasks(routine.rows());
     ui.drawMaps(s);
@@ -956,6 +965,8 @@ export function createGame({ scene, map, ui, input, player, env }) {
   ui.onTaskTap = (id) => routine.waypoint(id);
 
   game.start = () => {
+    if (!Object.hasOwn(MODES, s.mode)) s.mode = DEFAULT_MODE;
+    ui.setMode(s.mode);
     setupNurses();
     buildRoster();
     startShift();

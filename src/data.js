@@ -107,6 +107,13 @@ export const DIFFICULTY = {
   hard: { label: 'Hard', bellEvery: 90, maxBells: 6 },
 };
 export const DEFAULT_DIFFICULTY = 'normal';
+
+// Run modes: Daily Routine scores your allocated nursing care; Investigation scores the Bed 4-2 case only.
+export const MODES = {
+  routine: { label: 'Daily Routine' },
+  case: { label: 'Investigation' },
+};
+export const DEFAULT_MODE = 'case';
 export const RANDOM_BELL_QUIET_MINUTES = 60;
 export const GAME_MINUTES_PER_SECOND = 2;
 
