@@ -49,6 +49,8 @@ export function missedEffect(r, type, now = 0) {
 }
 
 export function createRoutine({ s, ui, dist, trolleys, harm, nurseGoto, bedSide }) {
+  // Investigation mode hands every round to staff; the player has no allocation.
+  const mine = (r) => s.mode !== 'case' && allocatedToPlayer(r);
   const write = (round, entry, actor, status, detail, time = s.now) => {
     const rec = { time, due: round.start, task: round.label, actor, status, detail };
     entry.r.careRecords ??= [];
@@ -154,7 +156,7 @@ export function createRoutine({ s, ui, dist, trolleys, harm, nurseGoto, bedSide 
       for (const entry of round.entries) if (entry.nurse && (entry.nurse.suspended || !s.onShift.includes(entry.nurse))) freeNurse(entry);
       if (!round.announced && time >= round.start) {
         round.announced = true;
-        if (round.entries.some((entry) => allocatedToPlayer(entry.r))) ui.toast(`${round.label} starts — due ${fmtTime(round.start)}–${fmtTime(round.end)}. Open Tasks.`);
+        if (round.entries.some((entry) => mine(entry.r))) ui.toast(`${round.label} starts — due ${fmtTime(round.start)}–${fmtTime(round.end)}. Open Tasks.`);
       }
       if (round.closed || time < round.end) continue;
       round.closed = true;
@@ -202,7 +204,7 @@ export function createRoutine({ s, ui, dist, trolleys, harm, nurseGoto, bedSide 
   }
   function waypoint(id) {
     const round = s.rounds.find((r) => r.id === id);
-    const next = round?.entries.find((entry) => allocatedToPlayer(entry.r) && entry.r.alive && entry.status === 'pending');
+    const next = round?.entries.find((entry) => mine(entry.r) && entry.r.alive && entry.status === 'pending');
     if (next) {
       s.routineFocus = { r: next.r, roundId: id };
       s.waypoint = { ref: next.r, x: next.r.pos.x, z: next.r.pos.z, label: round.label, routine: id };
@@ -210,11 +212,16 @@ export function createRoutine({ s, ui, dist, trolleys, harm, nurseGoto, bedSide 
   }
   function rows() {
     return s.rounds.filter((round) => inWindow(round, s.now)).map((round) => {
-      const entries = round.entries.filter((entry) => allocatedToPlayer(entry.r) && entry.r.alive);
+      const entries = round.entries.filter((entry) => mine(entry.r) && entry.r.alive);
       return { id: round.id, label: round.label, due: `${fmtTime(round.start)}–${fmtTime(round.end)}`,
         done: entries.filter((e) => e.status === 'done').length, total: entries.length,
         unsafe: entries.filter((e) => ['harmed', 'false-charted'].includes(e.status)).length };
     }).filter((row) => row.total);
+  }
+  // Percentage of your allocated round entries completed this shift; null if none were due.
+  function allocationScore() {
+    const entries = (s.rounds ?? []).filter((round) => round.start <= s.now).flatMap((round) => round.entries.filter((entry) => mine(entry.r)));
+    return entries.length ? 100 * entries.filter((entry) => entry.status === 'done').length / entries.length : null;
   }
   function notes(r) {
     const lines = [
@@ -239,9 +246,12 @@ export function createRoutine({ s, ui, dist, trolleys, harm, nurseGoto, bedSide 
       const n = s.nurses.find((n) => n.name === rec.actor);
       if (n) n.evidenceFound = true;
     }
-    ui.dialogue('Routine-care records', `<small>Bedside care is distinct from charting. Single Rooms are your allocation; other rooms are optional.</small><ul>${entries.map(({ r, rec }) =>
+    const scope = s.mode === 'case'
+      ? 'Bedside care is distinct from charting. Staff cover every room in Investigation mode; your help is optional.'
+      : 'Bedside care is distinct from charting. Single Rooms are your allocation; other rooms are optional.';
+    ui.dialogue('Routine-care records', `<small>${scope}</small><ul>${entries.map(({ r, rec }) =>
       `<li>${esc(r.name)} · ${fmtTime(rec.due)} ${esc(rec.task)}: ${esc(rec.status)} — ${esc(rec.detail)} (${esc(rec.actor)})</li>`).join('') || '<li>No entries yet.</li>'}</ul>`,
     [{ label: 'Close', fn: () => ui.closePanel() }]);
   }
-  return { startShift, due, complete, harmful, options, interaction, minute, npcNext, npcUpdate, rows, waypoint, notes, records };
+  return { startShift, due, complete, harmful, options, interaction, minute, npcNext, npcUpdate, rows, waypoint, notes, records, allocationScore };
 }

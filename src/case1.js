@@ -80,7 +80,7 @@ export function createCase1(ctx) {
         </table>
         <p class="sig">— Nurse Yip Suk-han (Night)</p>
         <h4>AM allocation</h4>
-        <ul>${alloc}<li>You (Shift In-Charge): Single Rooms, float, call bells</li></ul>
+        <ul>${alloc}<li>You (Shift In-Charge): float, call bells, Bed 4-2 case</li></ul>
         <p class="doc-note">Residents: ${s.residents.filter((r) => r.alive).length}. Compare what's written with what you actually find.</p>
         <button class="opt primary" id="hand-ok">Start rounds</button>
       </div>`, { cls: 'paper', onClose });
@@ -272,8 +272,12 @@ export function createCase1(ctx) {
           </table></div>${seen ? '<small>Ko watched you pull her charts.</small>' : ''}`, [{ label: 'Add to case file', cls: 'primary', fn: () => ui.closePanel() }]);
       },
     });
+    stationDialog(opts);
+  }
+  function stationDialog(opts) {
     const alloc = s.onShift.map((n) => `<li>${esc(n.name)}: ${n.assigned.map((a) => esc(map.roomById[a].name)).join(', ') || 'floating'}${n.arriveAt && s.now < n.arriveAt ? ' (arriving)' : ''}</li>`).join('');
-    ui.dialogue('Nurse station', `<b>Allocation this shift</b><ul>${alloc || '<li>No other staff on floor</li>'}<li>You: Single Rooms, float</li></ul>`, [...opts, { label: 'Close', fn: () => ui.closePanel() }]);
+    const you = s.mode === 'case' ? '<li>You: float, call bells, Bed 4-2 case</li>' : '<li>You: Single Rooms, float</li>';
+    ui.dialogue('Nurse station', `<b>Allocation this shift</b><ul>${alloc || '<li>No other staff on floor</li>'}${you}</ul>`, [...opts, { label: 'Close', fn: () => ui.closePanel() }]);
   }
 
   function office() {
@@ -452,6 +456,18 @@ export function createCase1(ctx) {
     s.stats.log.push('Harming a case resident undermined your investigation: accuracy −10.');
   }
 
+  // Investigation-mode score: the filed decision, or progress on care and leads while still open.
+  const caseScore = () => c.result ? c.result.acc : Math.round(50 * careCount() / 3 + 50 * strength() / 4);
+
   const evidenceFor = (n) => n.id === 'ko' ? !!c.evidence.obs && strength() > 0 : n.id === 'yip' && !!c.evidence.records;
-  return { residents, handover, minute, onDeath, emergency, residentAction, nurseTalk, records, office, caseFile, objective, shiftScore, frame, onPlayerHarm, evidenceFor, state: c };
+  const api = { residents, handover, minute, onDeath, emergency, residentAction, nurseTalk, records, office, caseFile, objective, shiftScore, caseScore, frame, onPlayerHarm, evidenceFor };
+  // Daily Routine mode runs without the case: no story residents, case prompts or case scoring.
+  const off = {
+    residents: () => [], handover: () => false, minute() {}, onDeath() {}, emergency: () => false, residentAction: () => null,
+    nurseTalk: () => false, office() {}, caseFile() {}, objective: () => null, shiftScore: () => null, caseScore: () => null,
+    frame() {}, onPlayerHarm() {}, evidenceFor: () => false,
+    records: () => stationDialog([{ label: 'Read routine-care records', fn: () => game.routine.records() }]),
+  };
+  const gated = Object.fromEntries(Object.keys(api).map((k) => [k, (...args) => (s.mode === 'routine' ? off : api)[k](...args)]));
+  return { ...gated, state: c };
 }

@@ -60,6 +60,11 @@ export function createUI() {
     staffEl.textContent = messageText(staff);
     repEl.textContent = t('hud.reputation', { rep: Math.round(rep), susp: Math.round(susp) });
   };
+  // Investigation mode has no player allocation (no Tasks HUD); Daily Routine has no case file.
+  ui.setMode = (mode) => {
+    $('#tasks').hidden = mode === 'case';
+    $('#btn-case').hidden = mode === 'routine';
+  };
   ui.setResidents = (count) => {
     lastResidentCount = count;
     residentsEl.textContent = t('hud.residents', { count });
