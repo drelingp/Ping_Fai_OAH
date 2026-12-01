@@ -12,7 +12,7 @@ import { createInput } from './input.js';
 import { makePlayer } from './people.js';
 import { createGame } from './game.js';
 import { loadAssets, updateCharacters } from './assets.js';
-import { DIFFICULTY, DEFAULT_DIFFICULTY } from './data.js';
+import { DIFFICULTY, DEFAULT_DIFFICULTY, MODES, DEFAULT_MODE } from './data.js';
 import { localize, bindLanguageButtons, translate, onLangChange, t } from './i18n.js';
 
 localize();
@@ -281,7 +281,7 @@ const dParam = new URLSearchParams(location.search).get('d');
 const savedDiff = localStorage.getItem('nw-difficulty');
 const validDiff = (d) => d != null && Object.hasOwn(DIFFICULTY, d);
 let difficulty = validDiff(dParam) ? dParam : validDiff(savedDiff) ? savedDiff : DEFAULT_DIFFICULTY;
-const diffBtns = [...document.querySelectorAll('.difficulty .diff')];
+const diffBtns = [...document.querySelectorAll('.diff[data-d]')];
 const setDifficulty = (d, save) => {
   difficulty = d;
   for (const b of diffBtns) b.setAttribute('aria-checked', String(b.dataset.d === d));
@@ -292,11 +292,28 @@ for (const b of diffBtns) b.addEventListener('click', () => setDifficulty(b.data
 setDifficulty(difficulty, false);
 onLangChange(() => setDifficulty(difficulty, false));
 
+// ---------- mode ----------
+const MODE_NOTES = { routine: 'Nursing care: your Single Room rounds and call bells; no case', case: 'Solve the Bed 4-2 case; staff cover the rounds' };
+const modeParam = new URLSearchParams(location.search).get('mode');
+const validMode = (m) => m != null && Object.hasOwn(MODES, m);
+let mode = validMode(modeParam) ? modeParam : validMode(localStorage.getItem('nw-mode')) ? localStorage.getItem('nw-mode') : DEFAULT_MODE;
+const modeBtns = [...document.querySelectorAll('.mode .diff')];
+const setMode = (m, save) => {
+  mode = m;
+  for (const b of modeBtns) b.setAttribute('aria-checked', String(b.dataset.mode === m));
+  document.getElementById('mode-note').textContent = translate(MODE_NOTES[m]);
+  if (save) localStorage.setItem('nw-mode', m);
+};
+for (const b of modeBtns) b.addEventListener('click', () => setMode(b.dataset.mode, true));
+setMode(mode, false);
+onLangChange(() => setMode(mode, false));
+
 startBtn.disabled = false;
 startBtn.textContent = translate(startLabel);
 startBtn.addEventListener('click', () => {
   document.getElementById('title').classList.add('hide');
   game.state.difficulty = difficulty;
+  game.state.mode = mode;
   game.start();
 });
 requestAnimationFrame(frame);
